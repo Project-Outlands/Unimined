@@ -22,6 +22,7 @@ import xyz.wagyourtail.unimined.internal.minecraft.patch.forge.fg3.FG3MinecraftT
 import xyz.wagyourtail.unimined.internal.minecraft.patch.jarmod.JarModMinecraftTransformer
 import xyz.wagyourtail.unimined.mapping.EnvType
 import xyz.wagyourtail.unimined.internal.minecraft.resolver.Library
+import xyz.wagyourtail.unimined.internal.minecraft.resolver.applyGameArgs
 import xyz.wagyourtail.unimined.internal.minecraft.resolver.parseAllLibraries
 import xyz.wagyourtail.unimined.internal.minecraft.transform.fixes.FixParamAnnotations
 import xyz.wagyourtail.unimined.util.FinalizeOnRead
@@ -231,6 +232,20 @@ open class OutlandsMinecraftTransformer(project: Project, provider: MinecraftPro
         deps.getFiles(dependency).singleFile
     }
 
+    /**
+     * The loader version.json's own argument line, i.e. exactly what a launcher passes to Foundation in production.
+     *
+     * A dev run needs it because Foundation does not rebuild the vanilla arguments the way Forge's legacydev
+     * MainClient does: it parses only `--version/--gameDir/--assetsDir/--tweakClass`, turns every other option into a
+     * non-option argument and lets the tweakers carry them into `net.minecraft.client.main.Main`. The userdev run
+     * config only declares the loader specific `--tweakClass`/`--versionType` pair, so the required `--accessToken`
+     * never reaches Main. Replaying this line supplies it the same way the production launcher does.
+     */
+    private var loaderGameArgs: List<String>? = null
+    private var loaderVersionName: String? = null
+    private var loaderAssetsIndex: String? = null
+    private var loaderVersionType: String? = null
+
     override fun parseVersionJson(json: JsonObject) {
         val libraries = parseAllLibraries(json.getAsJsonArray("libraries"))
         mainClass = json.get("mainClass").asString
@@ -239,6 +254,10 @@ open class OutlandsMinecraftTransformer(project: Project, provider: MinecraftPro
             !it.name.startsWith("top.outlands:outlands:")
         })
         tweakClassClient = args.split("--tweakClass")[1].trim().substringBefore(" ")
+        loaderGameArgs = args.split(" ").filter { it.isNotEmpty() }
+        loaderVersionName = json.get("id")?.asString
+        loaderAssetsIndex = json.get("assetIndex")?.takeIf { it.isJsonObject }?.asJsonObject?.get("id")?.asString
+        loaderVersionType = json.get("type")?.asString
     }
 
     override fun libraryFilter(library: Library): Library? {
@@ -299,6 +318,19 @@ open class OutlandsMinecraftTransformer(project: Project, provider: MinecraftPro
 
     override fun applyClientRunTransform(config: RunConfig) {
         super.applyClientRunTransform(config)
+        // FG3 takes the run args from the loader's userdev `runs.client.args`, which only holds the loader specific
+        // `--tweakClass`/`--versionType`. Forge gets away with that because legacydev's MainClient rebuilds the vanilla
+        // arguments itself; Foundation does not, so replay the loader version.json's argument line instead and let the
+        // ${...} placeholders be filled from the run properties and the loader metadata. A `runs.all`/`runs.config`
+        // addition still lands after this and can override individual values.
+        loaderGameArgs?.let { args ->
+            config.args = applyGameArgs(
+                args,
+                loaderAssetsIndex ?: provider.minecraftData.metadata.assetIndex?.id ?: "1.12",
+                loaderVersionName ?: provider.minecraftData.metadata.id,
+                loaderVersionType ?: provider.minecraftData.metadata.type ?: "release",
+            )
+        }
         config.properties["mcp_to_srg"] = {
             srgToMCPAsTSRG.absolutePathString()
         }
