@@ -200,9 +200,10 @@ class MixinRemapExtension(
 
         override fun stateProcessor(environment: TrEnvironment) {
             extension.logger.info("[HardTarget] processing state for ${environment.mrjVersion}")
+            val pending = synchronized(tasks) { tasks.remove(environment.mrjVersion) } ?: return
             val data = CommonData(environment)
             try {
-                for (task in tasks[environment.mrjVersion]) {
+                for (task in pending) {
                     task(data)
                 }
             } catch (e: Exception) {

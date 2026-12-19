@@ -83,7 +83,7 @@ class InternalMergeTest {
 
     private fun provider(): Pair<MinecraftProvider, NoTransformMinecraftTransformer> {
         val project = ProjectBuilder.builder().build()
-        project.pluginManager.apply("xyz.wagyourtail.unimined")
+        project.pluginManager.apply("top.outlands.unimined")
         val sourceSet = project.extensions.getByType(SourceSetContainer::class.java).getByName("main")
         val mc = MinecraftProvider(project, sourceSet)
         return mc to NoTransformMinecraftTransformer(project, mc)

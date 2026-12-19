@@ -421,7 +421,8 @@ class ModRemapProvider(
      * produced them, so this is what makes an Unimined upgrade re-remap instead of silently reusing
      * the previous behaviour's output.
      */
-    private val remapCacheFormat = 3
+    // v4: Mixin analyze visitors are scoped to the InputTag that owns each class.
+    private val remapCacheFormat = 4
 
     /**
      * Everything that changes the bytes of a remapped mod: the cache format, the namespace pair, the
@@ -526,19 +527,27 @@ class ModRemapProvider(
                     )
                 }
                 val mc = provider.getMinecraft(namespace)
-                val remapper = constructRemapper(namespace, devNamespace, mc)
-                val tags = preRemapInternal(remapper, targets)
-                mods.clear()
-                mods.putAll(
-                    remapInternal(
-                        remapper.join(),
-                        tags.join().nonNullValues(),
-                        devNamespace,
-                    ),
-                )
-                mods.putAll(
-                    tags.join().filterValues { it == null }.mapValues { targets[it.key]!!.second.first.toFile() },
-                )
+                val remapperFuture = constructRemapper(namespace, devNamespace, mc)
+                val remapper = remapperFuture.join()
+                try {
+                    val tags = preRemapInternal(remapperFuture, targets).join()
+                    mods.clear()
+                    mods.putAll(
+                        remapInternal(
+                            remapper,
+                            tags.nonNullValues(),
+                            devNamespace,
+                        ),
+                    )
+                    mods.putAll(
+                        tags.filterValues { it == null }.mapValues { targets[it.key]!!.second.first.toFile() },
+                    )
+                } finally {
+                    // Also runs when input reading or an individual mod remap fails. Without this,
+                    // a failed batch leaves the TinyRemapper thread pool and class graph alive in
+                    // the Gradle daemon and makes the next attempt inherit the memory pressure.
+                    remapper.first.finish()
+                }
 
                 for (target in targets.values) {
                     val input = target.first
@@ -721,7 +730,6 @@ class ModRemapProvider(
             }
             output[artifact] = tag.second.second.toFile()
         }
-        remapper.first.finish()
         return output
     }
 

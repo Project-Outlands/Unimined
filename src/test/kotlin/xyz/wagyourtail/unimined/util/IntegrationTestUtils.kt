@@ -76,6 +76,6 @@ fun runGradle(dir: Path, version: String = GRADLE_CURRENT): BuildResult {
 
 fun createFakeProject(): Project {
     val project = ProjectBuilder.builder().build()
-    project.getPluginManager().apply("xyz.wagyourtail.unimined")
+    project.getPluginManager().apply("top.outlands.unimined")
     return project
 }

@@ -36,8 +36,35 @@ abstract class PerInputTagExtension<T : PerInputTagExtension.InputTagExtension> 
 
     protected abstract fun register(tag: InputTag): T
 
+    private val analyzeVisitorProvider = object : TinyRemapper.AnalyzeVisitorProvider {
+        @Suppress("DEPRECATION")
+        override fun insertAnalyzeVisitor(
+            mrjVersion: Int,
+            className: String,
+            next: ClassVisitor,
+        ): ClassVisitor {
+            // Compatibility with TinyRemapper versions that do not supply input tags.
+            return inputTagExtensions.values.toList().reduce(next) { acc ->
+                analyzeVisitor(mrjVersion, className, acc)
+            }
+        }
+
+        override fun insertAnalyzeVisitor(
+            isInput: Boolean,
+            mrjVersion: Int,
+            className: String,
+            next: ClassVisitor,
+            inputTags: Array<out InputTag>?,
+        ): ClassVisitor = analyzeVisitor(
+            if (isInput) inputTags else null,
+            mrjVersion,
+            className,
+            next,
+        )
+    }
+
     override fun attach(builder: TinyRemapper.Builder) {
-        builder.extraAnalyzeVisitor(::analyzeVisitor)
+        builder.extraAnalyzeVisitor(analyzeVisitorProvider)
         builder.extraStateProcessor(::stateProcessor)
         builder.extraPreApplyVisitor(::preApplyVisitor)
         builder.extraPostApplyVisitor(::postApplyVisitor)
@@ -61,8 +88,19 @@ abstract class PerInputTagExtension<T : PerInputTagExtension.InputTagExtension> 
         return acc
     }
 
-    private fun analyzeVisitor(mrjVersion: Int, className: String, next: ClassVisitor): ClassVisitor {
-        return inputTagExtensions.values.toList().reduce(next) { ni -> analyzeVisitor(mrjVersion, className, ni) }
+    private fun analyzeVisitor(
+        inputTags: Array<out InputTag>?,
+        mrjVersion: Int,
+        className: String,
+        next: ClassVisitor,
+    ): ClassVisitor {
+        // TinyRemapper already tells us which input owns this class. Applying every registered
+        // extension here creates a class x tag cross-product; with hundreds of mod inputs that
+        // retains millions of Mixin visitors and exhausts the Gradle heap before remapping starts.
+        val tags = inputTags?.toList() ?: listOf(null)
+        return tags.reduce(next) { acc ->
+            inputTagExtensions[this ?: SKIP]!!.analyzeVisitor(mrjVersion, className, acc)
+        }
     }
 
     private fun stateProcessor(environment: TrEnvironment) {
